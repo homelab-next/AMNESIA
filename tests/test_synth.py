@@ -117,11 +117,16 @@ def test_full_lifecycle_on_the_synthetic_lab(tmp_path, capsys):
 
     # release one, excise the rest
     q.release(held[0].id)
-    results = {h.id: q.excise(h.id, "synthetic") for h in held[1:]}
+    # (excise scrubs and excises every hold of the same content, so a twin may be done already)
+    results = {}
+    for h in held[1:]:
+        if HoldQueue(c.holds_db).get(h.id).status == "held":
+            results[h.id] = q.excise(h.id, "synthetic")
     # excising a copy whose twin was just released reports the live twin straight away...
     twins = [h for h in held[1:] if h.payload["hash"] == held[0].payload["hash"]]
     for h in twins:
-        assert results[h.id]["live_copies"], "the released twin should be listed"
+        if h.id in results:
+            assert results[h.id]["live_copies"], "the released twin should be listed"
     # ...and scan reports it as regrowth; so is excised text written anywhere new
     victim = next(h for h in held[1:] if h.payload["hash"] != held[0].payload["hash"])
     note = out / "tree" / "notes" / "ops" / "network.md"

@@ -63,6 +63,7 @@ class HoldQueue:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA secure_delete = ON")   # freed pages are zeroed, not just unlinked
         self._db.executescript(_SCHEMA)
 
     def add(self, kind: str, reason: str, payload: dict[str, Any], *, spec_id: str | None = None,
@@ -105,6 +106,16 @@ class HoldQueue:
         self._db.execute("UPDATE holds SET payload = ? WHERE id = ?",
                          (json.dumps(payload, default=str), hold_id))
         self._db.commit()
+
+    def scrub_free_space(self) -> None:
+        """Rewrite the database file so bytes freed by earlier updates and deletes (made
+        before ``secure_delete`` was on, or by an older version) are gone, and empty the
+        write-ahead log if there is one. Call after removing text that must not survive."""
+        self._db.commit()
+        if self.path == ":memory:":
+            return
+        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self._db.execute("VACUUM")
 
     def close(self) -> None:
         self._db.close()

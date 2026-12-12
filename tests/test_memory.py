@@ -383,3 +383,35 @@ def test_cli_rescreen_and_release_replace(lab, tmp_path, capsys):
     assert main(["memory", "--config", c, "release", str(hid), "--replace", str(rw)]) == 0
     assert '"reworded": true' in capsys.readouterr().out
     assert "See the ops doc" in path.read_text()
+
+
+def _raw_state_bytes(lab):
+    out = b""
+    for p in (lab / "state").glob("*sqlite*"):
+        out += p.read_bytes()
+    return out
+
+
+def test_excise_scrubs_every_copy_and_the_database_files(lab):
+    cfg, idx, holds, q = open_lab(lab)
+    idx.scan(cfg.sources)
+    ids = [b["id"] for b in idx.blocks(contains="02:00")]
+    assert len(ids) == 3
+    hids = [h["hold_id"] for h in q.quarantine(ids, "dup").held]
+    assert b"keep 14 days" in _raw_state_bytes(lab)          # held: the text is stored
+    q.excise(hids[0], "confirmed")
+    for hid in hids:                                          # every copy, not only the one
+        h = holds.get(hid)
+        assert h.payload["text"] is None and h.status == "excised"
+    assert b"keep 14 days" not in _raw_state_bytes(lab)      # nor is it left in freed pages
+
+
+def test_excise_also_scrubs_a_released_copy_of_the_same_text(lab):
+    cfg, idx, holds, q = open_lab(lab)
+    idx.scan(cfg.sources)
+    ids = [b["id"] for b in idx.blocks(contains="02:00")]
+    hids = [h["hold_id"] for h in q.quarantine(ids, "dup").held]
+    q.release(hids[1])                                        # one copy goes back, verbatim
+    q.excise(hids[0], "confirmed")
+    assert holds.get(hids[1]).payload["text"] is None
+    assert holds.get(hids[1]).status == "released"

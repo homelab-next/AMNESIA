@@ -282,8 +282,20 @@ changed it in between. The new content goes to a temporary file that is then ren
 into place. **Release** puts a block back between its old neighbours, even if the file has
 changed since. While a block is quarantined, `scan` reports it if it reappears in the file
 it came from: typically an agent saving back a copy it read before the quarantine.
-**Excise** scrubs the text from the hold and watchlists the hash; every later `scan`
-reports the block if it reappears anywhere. Any regrowth makes `scan` exit with code 10.
+**Excise** scrubs the text from the hold and from every other hold of the same content
+(quarantining a hash with several copies makes one hold per copy; the still-held ones are
+excised with it, released or dismissed ones lose their stored text), and watchlists the
+hash; every later `scan` reports the block if it reappears anywhere. Any regrowth makes
+`scan` exit with code 10. Both state databases run with `PRAGMA secure_delete`, and excise
+then rewrites them (`VACUUM`, and a WAL checkpoint if a write-ahead log exists), so the
+text is not left in freed pages of `holds.sqlite` or the index database.
+
+What excise does **not** erase: copies of the state databases in backups or snapshots; the
+text anywhere outside the store (agent transcripts, logs, the original files' backups, scoped
+sibling files and the scoped manifest, editor swap files); and filesystem remnants (an
+SQLite rollback journal deleted after a write, freed filesystem blocks, SSD wear levelling,
+swap). Excise also does not touch a live copy that is still in a memory file; scan reports
+it as regrowth. Treat excise as removal from this tool, not secure erasure of the disk.
 
 A held block then leaves the queue one of three ways:
 
@@ -294,7 +306,7 @@ A held block then leaves the queue one of three ways:
   which keeps what the agent needs (that the work happened, and where it lives) and drops the
   detail that didn't belong in always-loaded memory. The original wording is watchlisted, so a
   later scan reports it if an agent writes it back.
-* **excise** — remove it for good; the text is scrubbed and the hash watchlisted everywhere.
+* **excise** — remove it for good; the text is scrubbed from every hold of that content and the hash watchlisted everywhere (see the list of what it cannot erase, above).
 
 Before releasing, **`rescreen`** previews what the screen would say about the held text or a
 reword (`memory rescreen HOLD [--replace FILE]`, or "re-screen" in the panel) — it runs the

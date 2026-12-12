@@ -90,7 +90,17 @@ class MemoryIndex:
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
+        self.db.execute("PRAGMA secure_delete = ON")   # deleted block text is zeroed, not just unlinked
         self.db.executescript(_SCHEMA)
+
+    def scrub_free_space(self) -> None:
+        """Rewrite the database file so freed pages (text of blocks deleted earlier) are gone,
+        and empty the write-ahead log if there is one."""
+        self.db.commit()
+        if self.path == ":memory:":
+            return
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self.db.execute("VACUUM")
 
     # -- scanning ---------------------------------------------------------------------
     def scan(self, sources: Iterable[SourceConfig]) -> ScanStats:

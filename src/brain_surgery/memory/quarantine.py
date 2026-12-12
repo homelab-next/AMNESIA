@@ -203,18 +203,40 @@ class Quarantine:
 
     # -- excise -------------------------------------------------------------------------
     def excise(self, hold_id: int, note: str | None = None) -> dict[str, Any]:
+        """Confirm the removal of one hold and of every other hold of the same content.
+
+        Quarantining a hash with N copies makes N holds, each keeping the full text, so
+        excise scrubs the text from all of them: the still-held ones are excised too, and
+        the released or dismissed ones lose their stored text (and a reworded release's
+        ``released_as``, if it is the same content). Then the freed bytes in both databases
+        are overwritten. See the README for what this still does not erase."""
         h = self._open_hold(hold_id)
-        payload = dict(h.payload)
-        self.index.watch(payload["hash"], hold_id, "excised", payload.get("path"), note)
-        payload["text"] = None
-        payload["excised"] = True
-        self.holds.update_payload(hold_id, payload)
-        self.holds.resolve(hold_id, "excised", note)
+        digest = h.payload["hash"]
+        self.index.watch(digest, hold_id, "excised", h.payload.get("path"), note)
+        scrubbed = []
+        for other in self.holds.list(status=None, kind="memory"):
+            op = other.payload
+            if other.id != hold_id and op.get("hash") != digest:
+                continue
+            op = dict(op)
+            op["text"] = None
+            op["excised"] = True
+            if op.get("released_as") is not None and \
+                    any(b.hash == digest for b in split_blocks(op["released_as"])):
+                op["released_as"] = None
+            self.holds.update_payload(other.id, op)
+            if other.status == "held":
+                if other.id != hold_id:
+                    self.index.watch(digest, other.id, "excised", op.get("path"), note)
+                self.holds.resolve(other.id, "excised", note)
+            scrubbed.append(other.id)
+        self.holds.scrub_free_space()
+        self.index.scrub_free_space()
         # Excise applies to the content everywhere: any copy still live (never selected, or
         # released from another hold) will now be reported as regrowth by every scan.
-        live = [b["id"] for b in self.index.blocks(hash=payload["hash"])]
-        return {"hold_id": hold_id, "hash": payload["hash"], "watchlisted": True,
-                "live_copies": live}
+        live = [b["id"] for b in self.index.blocks(hash=digest)]
+        return {"hold_id": hold_id, "hash": digest, "watchlisted": True,
+                "scrubbed_holds": scrubbed, "live_copies": live}
 
     def _open_hold(self, hold_id: int):
         h = self.holds.get(hold_id)
