@@ -10,16 +10,20 @@ proxy/auth before exposing it. Standard library only.
 from __future__ import annotations
 
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from http.server import ThreadingHTTPServer
+from typing import Any, Iterable
 
+from .httpguard import GuardedHandler, bound_names, host_names
 from .router import Router
 
 MAX_BODY = 4 * 1024 * 1024
 
 
-def make_server(router: Router, host: str = "127.0.0.1", port: int = 8790) -> ThreadingHTTPServer:
-    class Handler(BaseHTTPRequestHandler):
+def make_server(router: Router, host: str = "127.0.0.1", port: int = 8790,
+                allowed_hosts: Iterable[str] = ()) -> ThreadingHTTPServer:
+    class Handler(GuardedHandler):
+        hostless_paths = ("/healthz",)
+
         def log_message(self, fmt: str, *args: Any) -> None:  # quiet by default
             pass
 
@@ -29,7 +33,8 @@ def make_server(router: Router, host: str = "127.0.0.1", port: int = 8790) -> Th
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
 
         def do_GET(self) -> None:  # noqa: N802
             if self.path == "/healthz":
@@ -37,6 +42,8 @@ def make_server(router: Router, host: str = "127.0.0.1", port: int = 8790) -> Th
                                  "targets": sorted(router.targets)})
             else:
                 self._send(404, {"error": "not found"})
+
+        do_HEAD = do_GET
 
         def do_POST(self) -> None:  # noqa: N802
             if self.path not in ("/v1/route", "/v1/dispatch"):
@@ -64,4 +71,6 @@ def make_server(router: Router, host: str = "127.0.0.1", port: int = 8790) -> Th
                                       max_tokens=req.get("max_tokens"), facts=facts)
                 self._send(200, res.to_dict())
 
+    Handler.allowed_hosts = host_names(allowed_hosts)
+    Handler.bound_hosts = bound_names(host)
     return ThreadingHTTPServer((host, port), Handler)

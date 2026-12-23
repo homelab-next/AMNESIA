@@ -7,11 +7,12 @@ proxy and login (Caddy + Authentik on the reference fleet).
 from __future__ import annotations
 
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, urlparse
-from typing import Any
+from typing import Any, Iterable
 
+from ..httpguard import GuardedHandler, bound_names, host_names
 from .api import ApiError, WebContext
 
 MAX_BODY = 8 * 1024 * 1024
@@ -36,10 +37,14 @@ def _static(name: str) -> tuple[bytes, str] | None:
     return res.read_bytes(), ctype
 
 
-def make_server(ctx: WebContext, host: str = "127.0.0.1", port: int = 8795) -> ThreadingHTTPServer:
-    class Handler(BaseHTTPRequestHandler):
+def make_server(ctx: WebContext, host: str = "127.0.0.1", port: int = 8795,
+                allowed_hosts: Iterable[str] = ()) -> ThreadingHTTPServer:
+    class Handler(GuardedHandler):
         def log_message(self, *a: Any) -> None:
             pass
+
+        def is_page(self) -> bool:
+            return not urlparse(self.path).path.startswith("/api/")  # the same test do_GET makes
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
@@ -142,4 +147,6 @@ def make_server(ctx: WebContext, host: str = "127.0.0.1", port: int = 8795) -> T
 
         do_HEAD = do_GET
 
+    Handler.allowed_hosts = host_names(allowed_hosts)
+    Handler.bound_hosts = bound_names(host)
     return ThreadingHTTPServer((host, port), Handler)

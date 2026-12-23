@@ -330,7 +330,7 @@ def cmd_web(args: argparse.Namespace) -> int:
 
     cfg = load_memory_config(args.config)
     ctx = WebContext(cfg, read_only=args.read_only)
-    srv = make_server(ctx, args.host, args.port)
+    srv = make_server(ctx, args.host, args.port, allowed_hosts=args.allow_host)
     mode = " (read-only)" if args.read_only else ""
     print(f"brain-surgery memory review on http://{args.host}:{srv.server_address[1]}{mode}")
     print("  no auth of its own — keep it behind your proxy/login; it can read and change memory")
@@ -491,5 +491,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     s = ms.add_parser("web", help="serve the review web page (treemap, groups, quarantine, trace)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8795)
+    s.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                   help="another Host name to answer to, e.g. a proxy's (repeatable)")
     s.add_argument("--read-only", action="store_true", help="disable quarantine/release/excise/rescan")
     s.set_defaults(func=cmd_web)

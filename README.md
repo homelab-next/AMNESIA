@@ -457,6 +457,12 @@ It is the one place that shows memory text (it is the review surface). It **bind
 Authentik on the reference fleet); it can read every agent's memory and, without
 `--read-only`, change it. `--read-only` disables quarantine, release, excise and rescan.
 
+Both servers (`web` and `serve`) answer only to `127.0.0.1`, `localhost`, `[::1]`, the address a request arrived on
+and names given with `--allow-host NAME` (repeatable), and take a `POST` only as `application/json` and not from
+another site's page. The `--host` name counts too. List the name people type (`--allow-host memory.example.org`) when
+it is not the address the request arrives on, as behind a published container port or NAT; behind a proxy that replaces
+`Host` with an upstream or service name, list that name as well. The servers bind IPv4, so `[::1]` works only through a proxy.
+
 ## Scoping — keep a memory, load it only on the right model
 
 A memory can be legitimate yet trip a general model's safety classifier during ordinary
