@@ -89,32 +89,55 @@ def test_parallel_adds_each_get_their_own_hold_id(tmp_path):
     assert wrong[:5] == []
 
 
-def test_excise_waits_until_an_earlier_read_is_answered(ctx, monkeypatch):  # noqa: F811
+def test_excise_waits_until_an_earlier_read_is_sent(ctx, monkeypatch):  # noqa: F811
     bid = ctx.groups()["flagged"][0]["block_ids"][0]
     hold = ctx.do_quarantine([bid], "test")["held"][0]["hold_id"]
-    reading, go, excised = threading.Event(), threading.Event(), threading.Event()
-    real_hold, real_excise = ctx.hold, ctx.do_excise
-
-    def slow_hold(n):
-        got = real_hold(n)
-        reading.set()
-        go.wait(20)
-        return got
+    sending, go, excised = threading.Event(), threading.Event(), threading.Event()
+    real_excise = ctx.do_excise
 
     def seen_excise(*a):
         excised.set()
         return real_excise(*a)
 
-    monkeypatch.setattr(ctx, "hold", slow_hold)
     monkeypatch.setattr(ctx, "do_excise", seen_excise)
-    with serving(web.make_server(ctx, port=0)) as port, ThreadPoolExecutor(2) as pool:
+    srv = web.make_server(ctx, port=0)
+    real_send = srv.RequestHandlerClass._send
+
+    def slow_send(handler, *a):          # the read is done, its answer not yet out
+        if handler.command == "GET":
+            sending.set()
+            go.wait(20)
+        real_send(handler, *a)
+
+    monkeypatch.setattr(srv.RequestHandlerClass, "_send", slow_send)
+    with serving(srv) as port, ThreadPoolExecutor(2) as pool:
         read = pool.submit(call, port, "GET", f"/api/hold?id={hold}")
-        assert reading.wait(20)
+        assert sending.wait(20)
         gone = pool.submit(call, port, "POST", "/api/excise", json.dumps({"hold_id": hold}))
         assert not excised.wait(1)          # bounded: without the lock it is set at once
         go.set()
         assert read.result(20)[0] == 200 and gone.result(20)[0] == 200
     assert excised.is_set()
+
+
+@pytest.mark.parametrize("which", ["excised", "scrubbed release", "watchlist only", "index rebuilt"])
+def test_nothing_of_an_excised_hold_is_screened(ctx, monkeypatch, which):  # noqa: F811
+    group = next(g for g in ctx.groups()["flagged"] if len(g["block_ids"]) >= 3)
+    first, second, later = group["block_ids"][:3]
+    one, two = [h["hold_id"] for h in ctx.do_quarantine([first, second], "test")["held"]]
+    if which == "scrubbed release":
+        ctx.do_release(two)
+    ctx.do_excise(one)
+    hold = {"excised": one, "scrubbed release": two, "index rebuilt": one}.get(which)
+    if which == "watchlist only":       # a live copy quarantined after the excise still has its text
+        hold = ctx.do_quarantine([later], "test")["held"][0]["hold_id"]
+    if which == "index rebuilt":        # the watchlist is gone, the hold still says so
+        ctx.index.db.execute("DELETE FROM watchlist")
+    seen = []
+    monkeypatch.setattr("brain_surgery.memory.screen.screen_one", lambda *a, **k: seen.append(a) or {})
+    with serving(web.make_server(ctx, port=0)) as port:
+        status, got = call(port, "POST", "/api/rescreen", json.dumps({"hold_id": hold, "replacement": "as typed before"}))
+    assert (status, got, seen) == (409, {"error": f"hold {hold} is already excised"}, [])
 
 
 def test_a_slow_sender_holds_nobody_up(ctx):  # noqa: F811
@@ -192,3 +215,45 @@ def test_the_page_shows_no_answer_about_another_item():
     assert done.returncode == 0, done.stderr
     # per answer: [something of it was taken in, an error line was shown]
     assert json.loads(done.stdout) == {k: [[True, False], [False, True]] for k in ("block", "file", "trace", "hold")}
+
+
+EXCISE_PAGE = r"""
+const vm = require("vm"), fs = require("fs");
+const node = () => new Proxy({ classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: {},
+  dataset: {}, children: [], append() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {},
+  querySelectorAll: () => [] }, {});
+const detail = node();
+detail.replaceChildren = (...kids) => { detail.children = kids; };
+const context = vm.createContext({
+  document: { querySelector: s => s === "#detail" ? detail : node(), createElement: node, createTextNode: node,
+              documentElement: node() },
+  window: { addEventListener() {} }, localStorage: { getItem: () => null }, setTimeout: () => 0, clearTimeout() {},
+  confirm: () => true, opened: [],
+  fetch: async (url, opts) => { if (!opts) throw new Error("boot"); return { ok: true, json: async () => ({ hash: "a".repeat(64) }) }; },
+});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+const run = code => vm.runInContext(code, context);
+(async () => {
+  await new Promise(setImmediate);
+  run("refreshAll = async () => {}; loadHolds = async () => {}; openFile = async p => { opened.push(p); }");
+  const out = [];
+  for (const kind of ["release", "excise"]) {
+    context.opened.length = 0;
+    detail.children = ["textarea with the text"];
+    run(`state.file = { path: "p" }; state.blocks = [{ text: "t" }]; state.selection.clear();
+         for (const id of ["f:aaaaaaaaaaaa:0", "g:aaaaaaaaaaaa:0", "f:bbbbbbbbbbbb:0"]) state.selection.set(id, { id })`);
+    await run(`holdAction("${kind}", 1)`);
+    out.push([detail.children.length, run("[...state.selection.keys()].length"), run("state.blocks.length"), [...context.opened]]);
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to run the page's script")
+def test_the_page_keeps_nothing_of_an_excised_item():
+    script = resources.files("brain_surgery.webapp").joinpath("static", "app.js")
+    done = subprocess.run(["node", "-e", EXCISE_PAGE, str(script)], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    # after a release, then after an excise: [items in the detail view, in the tray, file blocks kept, file read again]
+    assert json.loads(done.stdout) == [[1, 3, 1, ["p"]], [0, 1, 0, ["p"]]]

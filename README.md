@@ -296,6 +296,7 @@ sibling files and the scoped manifest, editor swap files); and filesystem remnan
 SQLite rollback journal deleted after a write, freed filesystem blocks, SSD wear levelling,
 swap). Excise also does not touch a live copy that is still in a memory file; scan reports
 it as regrowth. Treat excise as removal from this tool, not secure erasure of the disk.
+The review page clears the item from the tab that excised it; another tab that is already open keeps what it shows until reloaded.
 
 A held block then leaves the queue one of three ways:
 
