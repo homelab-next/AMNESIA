@@ -7,6 +7,7 @@ proxy and login (Caddy + Authentik on the reference fleet).
 from __future__ import annotations
 
 import json
+import threading
 from http.server import ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, urlparse
@@ -16,6 +17,7 @@ from ..httpguard import GuardedHandler, bound_names, host_names
 from .api import ApiError, WebContext
 
 MAX_BODY = 8 * 1024 * 1024
+SOCKET_TIMEOUT = 30          # seconds; a client that stops reading must not hold the lock for good
 _STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 
@@ -39,7 +41,14 @@ def _static(name: str) -> tuple[bytes, str] | None:
 
 def make_server(ctx: WebContext, host: str = "127.0.0.1", port: int = 8795,
                 allowed_hosts: Iterable[str] = ()) -> ThreadingHTTPServer:
+    # ctx holds one SQLite connection per database, and an answer is often several statements. One
+    # API request at a time, from its first read until its answer is sent: answers cannot mix, and
+    # no excise can report a block gone while an earlier read of it is still on its way out.
+    lock = threading.Lock()
+
     class Handler(GuardedHandler):
+        timeout = SOCKET_TIMEOUT
+
         def log_message(self, *a: Any) -> None:
             pass
 
@@ -62,7 +71,8 @@ def make_server(ctx: WebContext, host: str = "127.0.0.1", port: int = 8795,
             parsed = urlparse(self.path)
             path, q = parsed.path, parse_qs(parsed.query)
             if path.startswith("/api/"):
-                return self._api_get(path[5:], q)
+                with lock:
+                    return self._api_get(path[5:], q)
             served = _static(path)
             if served is None:
                 self._send(404, b"not found", "text/plain")
@@ -113,6 +123,10 @@ def make_server(ctx: WebContext, host: str = "127.0.0.1", port: int = 8795,
                 req = json.loads(self.rfile.read(n) or b"{}")
             except ValueError:
                 return self._json(400, {"error": "invalid JSON"})
+            with lock:          # the body is read first: a slow sender holds nobody up
+                self._api_post(name, req)
+
+        def _api_post(self, name: str, req: dict[str, Any]) -> None:
             try:
                 if name == "quarantine":
                     return self._json(200, ctx.do_quarantine(

@@ -157,7 +157,7 @@ class WebContext:
             raise ApiError(400, "no provenance configured (add a provenance block to memory.yaml)")
         b = self.block(block_id)
         result = tr.trace(b["hash"], b["text"], b["path"]).to_dict()
-        return result
+        return {"id": b["id"], **result}          # of the block that was read, for the page to compare
 
     def roots(self, scope: str = "flagged") -> dict[str, Any]:
         from collections import defaultdict
