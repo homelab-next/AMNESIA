@@ -6,6 +6,12 @@ const api = async (path, opts) => {
   if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
   return d;
 };
+// an answer about another item than the one asked for is shown to nobody
+const about = (answer, ok) => { if (!ok) throw new Error("the server answered about another item; nothing is shown"); return answer; };
+const getBlock = async (id) => { const b = await api("block?id=" + encodeURIComponent(id)); return about(b, b.id === id); };
+const getFile = async (path) => { const f = await api("file?path=" + encodeURIComponent(path)); return about(f, f.blocks.every(b => b.path === path)); };
+const getTrace = async (id) => { const t = await api("trace?id=" + encodeURIComponent(id)); return about(t, t.id === id); };
+const getHold = async (id) => { const h = await api("hold?id=" + id); return about(h, h.id === id); };
 const postJSON = (path, body) =>
   api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -96,11 +102,12 @@ function renderBand() {
   }
 }
 async function pickGroup(ids, label) {
-  const blocks = await Promise.all(ids.map(id => api("block?id=" + encodeURIComponent(id)).catch(() => null)));
+  let failed = null;
+  const blocks = await Promise.all(ids.map(id => getBlock(id).catch(e => { failed = e; return null; })));
   let n = 0;
   for (const b of blocks) if (b) { addSel(b); n++; }
   renderTray();
-  toast(`added ${n} ${label} block(s) to the tray`, "ok");
+  toast(`added ${n} ${label} block(s) to the tray` + (failed ? `, ${ids.length - n} not: ${failed.message}` : ""), failed ? "err" : "ok");
 }
 
 // ---- treemap -----------------------------------------------------------------------
@@ -150,7 +157,7 @@ function squarify(items, rect) {
 
 // ---- file view ---------------------------------------------------------------------
 async function openFile(path) {
-  try { state.file = await api("file?path=" + encodeURIComponent(path)); }
+  try { state.file = await getFile(path); }
   catch (e) { return toast(e.message, "err"); }
   state.blocks = state.file.blocks; state.lastIdx = -1; renderFile();
 }
@@ -277,7 +284,7 @@ async function doUnscope(id) {
 
 // ---- provenance --------------------------------------------------------------------
 async function showTrace(id) {
-  let t; try { t = await api("trace?id=" + encodeURIComponent(id)); } catch (e) { return toast(e.message, "err"); }
+  let t; try { t = await getTrace(id); } catch (e) { return toast(e.message, "err"); }
   const d = $("#detail"); d.replaceChildren();
   d.append(el("div", { class: "fhead" }, [el("h2", { text: "provenance" }),
     el("div", { class: "frow" }, [el("button", { class: "ghost small", text: "← back to file", onclick: renderFile })])]));
@@ -345,7 +352,7 @@ async function loadHolds() {
   }
 }
 async function openReword(id) {
-  let h; try { h = await api("hold?id=" + id); } catch (e) { return toast(e.message, "err"); }
+  let h; try { h = await getHold(id); } catch (e) { return toast(e.message, "err"); }
   const orig = h.payload.text || "";
   const d = $("#detail"); d.replaceChildren();
   d.append(el("div", { class: "fhead" }, [el("h2", { text: "reword hold " + id }),

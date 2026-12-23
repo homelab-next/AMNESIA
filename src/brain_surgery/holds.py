@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -65,15 +66,17 @@ class HoldQueue:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA secure_delete = ON")   # freed pages are zeroed, not just unlinked
         self._db.executescript(_SCHEMA)
+        self._add_lock = threading.Lock()   # ``serve`` adds from a thread per request
 
     def add(self, kind: str, reason: str, payload: dict[str, Any], *, spec_id: str | None = None,
             decision_id: str | None = None, outcome: str | None = None) -> int:
-        cur = self._db.execute(
-            "INSERT INTO holds(created_at, kind, reason, spec_id, decision_id, outcome, payload)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (_now(), kind, reason, spec_id, decision_id, outcome, json.dumps(payload, default=str)))
-        self._db.commit()
-        return int(cur.lastrowid)
+        with self._add_lock:
+            cur = self._db.execute(
+                "INSERT INTO holds(created_at, kind, reason, spec_id, decision_id, outcome, payload)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (_now(), kind, reason, spec_id, decision_id, outcome, json.dumps(payload, default=str)))
+            self._db.commit()
+            return int(cur.lastrowid)
 
     def get(self, hold_id: int) -> Hold | None:
         row = self._db.execute("SELECT * FROM holds WHERE id = ?", (hold_id,)).fetchone()
