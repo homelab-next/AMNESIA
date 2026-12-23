@@ -210,7 +210,8 @@ def test_http_server(size_spec, fake_server):
             out = json.loads(urllib.request.urlopen(req).read())
             assert out["route"] == "small"
         assert out["status"] == "completed" and out["completion"]["text"] == "hi"
-        bad = urllib.request.Request(base + "/v1/route", data=b'{"nope": 1}')
+        bad = urllib.request.Request(base + "/v1/route", data=b'{"nope": 1}',
+                                     headers={"Content-Type": "application/json"})
         with pytest.raises(urllib.error.HTTPError) as ei:
             urllib.request.urlopen(bad)
         assert ei.value.code == 400

@@ -61,6 +61,13 @@ class Target(Protocol):
                  max_tokens: int | None = None) -> Completion: ...
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is an error: urllib would send the Authorization header on to wherever it points."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
 class OpenAICompatTarget:
     def __init__(self, name: str, base_url: str, model: str, *, data_tier: str = "local-only",
                  api_key_env: str | None = None, timeout_s: float = 300.0,
@@ -84,7 +91,9 @@ class OpenAICompatTarget:
         req = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers=headers,
                                      method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            # built per call, so a proxy set in the environment counts as it did with urlopen
+            opener = urllib.request.build_opener(_NoRedirect)
+            with opener.open(req, timeout=self.timeout_s) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             raise TargetUnavailable(f"{self.name}: HTTP {exc.code}") from exc
@@ -129,7 +138,10 @@ class AnthropicTarget:
             import anthropic  # optional dependency: pip install brain-surgery[anthropic]
 
             key = os.environ.get(self.api_key_env) if self.api_key_env else None
-            self._client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+            # the SDK follows redirects by default, and would take the prompt and any extra header along
+            http = anthropic.DefaultHttpxClient(follow_redirects=False)
+            self._client = (anthropic.Anthropic(api_key=key, http_client=http) if key
+                            else anthropic.Anthropic(http_client=http))
         return self._client
 
     def request_kwargs(self, prompt: str, system: str | None, max_tokens: int | None) -> dict[str, Any]:

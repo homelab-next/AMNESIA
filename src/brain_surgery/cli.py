@@ -5,7 +5,7 @@
   brain-surgery holds  --db holds.sqlite list [--status S] [--kind K]
   brain-surgery holds  --db holds.sqlite show ID
   brain-surgery holds  --db holds.sqlite resolve ID {released,excised,dismissed} [--note N]
-  brain-surgery serve  --config routing.yaml [--host H] [--port P]
+  brain-surgery serve  --config routing.yaml [--host H] [--port P] [--allow-host NAME]
   brain-surgery memory --config memory.yaml {scan,tree,dupes,blocks,quarantine,release,excise,screen}
 
 Nothing prints memory or prompt text unless --text is given, so an agent session that
@@ -102,7 +102,8 @@ def cmd_holds(args: argparse.Namespace) -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import make_server
 
-    srv = make_server(Router.from_config(args.config), args.host, args.port)
+    srv = make_server(Router.from_config(args.config), args.host, args.port,
+                      allowed_hosts=args.allow_host)
     print(f"brain-surgery listening on http://{args.host}:{srv.server_address[1]}")
     try:
         srv.serve_forever()
@@ -148,6 +149,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--config", required=True)
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8790)
+    s.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                   help="another Host name to answer to, e.g. a proxy's (repeatable)")
     s.set_defaults(func=cmd_serve)
 
     from .memory.cli import register as register_memory
