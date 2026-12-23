@@ -223,6 +223,9 @@ class WebContext:
         if h is None or h.kind != "memory":
             raise ApiError(404, "no such memory hold")
         p = h.payload
+        # a reword view opened before an excise still has the text: none of it goes to a classifier
+        if p.get("excised") or self.index.watched(p["hash"], "excised"):
+            raise ApiError(409, f"hold {hold_id} is already excised")
         text = replacement if (replacement and replacement.strip()) else p.get("text")
         if not text:
             raise ApiError(400, "nothing to screen (the hold's text was excised)")

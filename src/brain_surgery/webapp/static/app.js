@@ -385,9 +385,18 @@ async function doRelease(id, replacement) {
 }
 async function holdAction(kind, id) {
   if (kind === "excise" && !confirm("Excise permanently? The held text is scrubbed and the block is watchlisted. Release it instead if unsure.")) return;
-  try { await postJSON(kind, { hold_id: id, note: "via review page" }); toast(`hold ${id} ${kind}d`, "ok"); }
+  const open = state.file && state.file.path;
+  let done;
+  try { done = await postJSON(kind, { hold_id: id, note: "via review page" }); toast(`hold ${id} ${kind}d`, "ok"); }
   catch (e) { return toast(e.message, "err"); }
-  await refreshAll(); await loadHolds(); if (state.file) openFile(state.file.path);
+  if (kind === "excise") forget(done.hash);
+  await refreshAll(); await loadHolds(); if (open) openFile(open);
+}
+// nothing of an excised item stays on this page; the file that was open is read again
+function forget(hash) {
+  for (const id of state.selection.keys()) if (id.split(":")[1] === hash.slice(0, 12)) state.selection.delete(id);
+  state.file = null; state.blocks = [];
+  $("#detail").replaceChildren(); renderTray();
 }
 
 // ---- misc --------------------------------------------------------------------------
