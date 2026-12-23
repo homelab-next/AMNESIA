@@ -1,6 +1,6 @@
 [project]
 name = "brain-surgery"
-version = "0.1.0"
+version = "0.1.1"
 description = "Route prompts to the smallest configured model a fast classifier says can handle them, and hold what nothing can run."
 readme = "README.md"
 requires-python = ">=3.11"
