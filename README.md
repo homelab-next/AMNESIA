@@ -589,3 +589,7 @@ tree, using harmless sample text. No network and no real model calls.
 
 - **Calibration:** turn quarantine, release and excise decisions into labelled data for
   the memory screen; refit thresholds; later, a model trained locally.
+
+## Licence
+
+Apache-2.0. See `LICENSE` and `NOTICE`.
